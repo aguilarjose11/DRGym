@@ -1,0 +1,40 @@
+# Daily mode configuration for Risk-Aware Grid Environment
+
+# Scenario settings
+mode: daily
+num_buildings: 5
+episode_length_days: 1
+timesteps_per_day: 1  # Single decision per day
+start_date: "2019-01-01"
+
+# Economic parameters
+c_max: 0.10
+retail_price: 0.15
+daily_budget_mean: 100.0
+daily_budget_std: 20.0
+
+# Customer response parameters
+acceptance_probability: 0.7
+reduction_mean: 0.15
+reduction_std: 0.05
+
+# Reward weights
+alpha_revenue: 0.3
+alpha_welfare: 0.5
+alpha_stress: 0.2
+cvar_alpha: 0.95
+cvar_weight: 0.3
+
+# Grid stress thresholds
+demand_stress_threshold: 100.0
+price_stress_threshold: 0.25
+temperature_stress_high: 35.0
+temperature_stress_low: 0.0
+
+# Data paths
+building_data_path: "data/citylearn_data"
+market_model: "synthetic"
+
+# Random seed and episode settings
+seed: 42
+random_start: true
