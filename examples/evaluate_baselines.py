@@ -19,6 +19,7 @@ from risk_aware_grid.baselines import (
     UniformCreditPolicy,
     RuleBasedPolicy,
     BudgetAwareRulePolicy,
+    ForecastAwareBudgetPolicy,
 )
 
 
@@ -99,6 +100,7 @@ def main(num_episodes: int = 50):
         "Uniform (8c)": UniformCreditPolicy(credit_amount=0.08),
         "Rule-Based": RuleBasedPolicy(),
         "Budget-Aware": BudgetAwareRulePolicy(),
+        "Forecast-Aware": ForecastAwareBudgetPolicy(),
     }
 
     print("=" * 70)

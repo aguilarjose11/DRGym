@@ -8,7 +8,11 @@ sys.path.insert(0, 'src')
 
 from risk_aware_grid.baselines.no_credit import NoCreditPolicy
 from risk_aware_grid.baselines.uniform_credit import UniformCreditPolicy
-from risk_aware_grid.baselines.rule_based import RuleBasedPolicy, BudgetAwareRulePolicy
+from risk_aware_grid.baselines.rule_based import (
+    RuleBasedPolicy,
+    BudgetAwareRulePolicy,
+    ForecastAwareBudgetPolicy,
+)
 from risk_aware_grid.env import DemandResponseEnv
 from risk_aware_grid.utils.config import get_default_config
 
@@ -174,6 +178,103 @@ class TestBudgetAwareRulePolicy:
 
         # Low budget should result in lower credit
         assert action_low[0] < action_high[0]
+
+
+class TestForecastAwareBudgetPolicy:
+    """Tests for ForecastAwareBudgetPolicy."""
+
+    def test_high_credit_when_forecast_stressed(self):
+        """Issues high credit when forecast maximum exceeds the threshold."""
+        policy = ForecastAwareBudgetPolicy(stress_percentile=0.75)
+
+        obs = np.zeros(32)
+        obs[3] = 0.05   # low current price
+        obs[4:8] = [0.05, 0.05, 0.05, 0.05]  # seed history at low price
+        obs[13] = 100.0  # full budget
+
+        # Warm up history with low prices so threshold is low
+        for _ in range(10):
+            policy.select_action(obs)
+
+        # Now present a forecast spike that exceeds the rolling threshold
+        obs_stressed = obs.copy()
+        obs_stressed[4:8] = [0.40, 0.50, 0.45, 0.35]  # high forecast
+        action = policy.select_action(obs_stressed)
+        assert action[0] > 0.05  # should exceed base_credit
+
+    def test_base_credit_when_unstressed(self):
+        """Issues only base_credit when forecast shows no stress."""
+        policy = ForecastAwareBudgetPolicy(base_credit=0.02)
+
+        obs = np.zeros(32)
+        obs[3] = 0.30   # seed history at high prices
+        obs[4:8] = [0.30, 0.30, 0.30, 0.30]
+        obs[13] = 100.0
+
+        # Warm up with high prices so threshold is high
+        for _ in range(20):
+            policy.select_action(obs)
+
+        # Present a low forecast — below the now-high threshold
+        obs_calm = obs.copy()
+        obs_calm[4:8] = [0.05, 0.05, 0.05, 0.05]
+        action = policy.select_action(obs_calm)
+        assert action[0] == pytest.approx(0.02, rel=1e-5)
+
+    def test_scales_down_near_reserve(self):
+        """Credit scales down as budget approaches the reserve floor."""
+        policy = ForecastAwareBudgetPolicy(
+            budget_reserve_fraction=0.2,
+            high_credit=0.10,
+        )
+        # Pre-warm history with low prices so threshold is low, then force
+        # stressed mode by presenting a forecast well above that threshold.
+        warm_obs = np.zeros(32)
+        warm_obs[3] = 0.05
+        warm_obs[4:8] = [0.05, 0.05, 0.05, 0.05]
+        warm_obs[13] = 100.0
+        for _ in range(20):
+            policy.select_action(warm_obs)
+
+        # Full budget, high forecast → full high_credit expected
+        obs_full = warm_obs.copy()
+        obs_full[4:8] = [0.50, 0.50, 0.50, 0.50]  # clearly above low threshold
+        obs_full[13] = 100.0
+        action_full = policy.select_action(obs_full)
+
+        # Low budget (just above reserve), same stress → scaled-down credit
+        obs_low = obs_full.copy()
+        obs_low[13] = 25.0   # 25% remaining — just above 20% reserve
+        action_low = policy.select_action(obs_low)
+
+        assert action_low[0] < action_full[0]
+
+    def test_reset_clears_state(self):
+        """Reset clears price history and initial budget."""
+        policy = ForecastAwareBudgetPolicy()
+        obs = np.zeros(32)
+        obs[3] = 0.10
+        obs[13] = 50.0
+        policy.select_action(obs)
+        assert len(policy._price_history) > 0
+        assert policy._initial_budget > 0
+
+        policy.reset()
+        assert len(policy._price_history) == 0
+        assert policy._initial_budget == 0.0
+
+    def test_can_run_full_episode(self, env):
+        """Policy completes a full episode without errors."""
+        policy = ForecastAwareBudgetPolicy()
+        obs, _ = env.reset(seed=42)
+
+        for _ in range(24):
+            action = policy.select_action(obs)
+            obs, _, terminated, _, _ = env.step(action)
+            if terminated:
+                break
+
+        assert terminated
 
 
 class TestBaselineComparison:

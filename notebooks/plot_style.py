@@ -16,6 +16,7 @@ COLORS = {
     "uniform": "#4477AA",
     "rule_based": "#EE6677",
     "budget_aware": "#228833",
+    "forecast_aware": "#BB5566",
     "ppo": "#CCBB44",
     "cvar_ppo": "#66CCEE",
     "wcsac": "#AA3377",

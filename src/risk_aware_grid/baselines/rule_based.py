@@ -3,6 +3,8 @@
 This baseline uses simple heuristic rules based on observed state.
 """
 
+from collections import deque
+
 import numpy as np
 
 
@@ -150,4 +152,114 @@ class BudgetAwareRulePolicy:
 
     def reset(self) -> None:
         """Reset policy state."""
+        self._initial_budget = 0.0
+
+
+class ForecastAwareBudgetPolicy:
+    """Forecast-aware budget allocation baseline.
+
+    Uses the 4-step price forecast already present in the observation vector
+    to detect near-term price stress before it arrives. Credits are issued at
+    the high rate only when the predicted price maximum within the forecast
+    horizon exceeds a rolling percentile threshold of observed prices, and
+    the remaining budget is above a configurable reserve floor.
+
+    This is a lightweight planning proxy: it anticipates rather than reacts
+    to stress, distinguishing it from the reactive RuleBasedPolicy and
+    BudgetAwareRulePolicy baselines.
+    """
+
+    def __init__(
+        self,
+        stress_percentile: float = 0.75,
+        history_window: int = 48,
+        high_credit: float = 0.10,
+        base_credit: float = 0.02,
+        budget_reserve_fraction: float = 0.15,
+    ):
+        """Initialize the forecast-aware budget policy.
+
+        Args:
+            stress_percentile: Forecast max must exceed this percentile of
+                the rolling price history to trigger high credit (0–1).
+            history_window: Number of past price observations used to compute
+                the adaptive threshold. Falls back to forecast-only percentile
+                until this many observations have been collected.
+            high_credit: Credit amount issued when forecast stress is detected
+                and budget is above the reserve floor.
+            base_credit: Credit amount issued when no forecast stress is
+                detected or budget is exhausted.
+            budget_reserve_fraction: Fraction of the initial daily budget kept
+                in reserve. Credit scales linearly to zero as remaining budget
+                approaches this floor.
+        """
+        self.stress_percentile = stress_percentile
+        self.history_window = history_window
+        self.high_credit = high_credit
+        self.base_credit = base_credit
+        self.budget_reserve_fraction = budget_reserve_fraction
+        self._price_history: deque = deque(maxlen=history_window)
+        self._initial_budget: float = 0.0
+
+    def select_action(self, observation: np.ndarray) -> np.ndarray:
+        """Select action using forecast-based stress detection.
+
+        Observation structure:
+            Index 3:   Wholesale price ($/kWh)
+            Index 4-7: 4-step ahead price forecast ($/kWh)
+            Index 13:  Available daily budget ($)
+
+        Args:
+            observation: Current observation vector.
+
+        Returns:
+            Action array with credit rate ($/kWh).
+        """
+        current_price = float(observation[3])
+        forecast = observation[4:8]
+        budget_remaining = float(observation[13])
+
+        # Update rolling price history with current observation
+        self._price_history.append(current_price)
+
+        # Adaptive threshold: percentile of rolling history once enough data
+        # has been collected; otherwise use current price + forecast only.
+        if len(self._price_history) >= 4:
+            threshold = float(
+                np.percentile(list(self._price_history), self.stress_percentile * 100)
+            )
+        else:
+            threshold = float(
+                np.percentile(
+                    np.concatenate([[current_price], forecast]),
+                    self.stress_percentile * 100,
+                )
+            )
+
+        # Detect forecast stress: does the worst predicted hour exceed threshold?
+        forecast_max = float(np.max(forecast))
+        is_stressed = forecast_max > threshold
+
+        # Track initial budget on first call after reset
+        if self._initial_budget == 0.0 and budget_remaining > 0:
+            self._initial_budget = budget_remaining
+        budget_fraction = (
+            budget_remaining / self._initial_budget if self._initial_budget > 0 else 1.0
+        )
+
+        # Credit allocation: scale high credit by how far above the reserve floor
+        # the budget is; issue base credit when unstressed or budget is too low.
+        if is_stressed and budget_fraction > self.budget_reserve_fraction:
+            usable = (budget_fraction - self.budget_reserve_fraction) / (
+                1.0 - self.budget_reserve_fraction
+            )
+            credit = self.high_credit * min(1.0, usable)
+        else:
+            credit = self.base_credit
+
+        return np.array([max(0.0, credit)], dtype=np.float32)
+
+    def reset(self) -> None:
+        """Reset policy state for a new episode."""
+        self._price_history.clear()
         self._initial_budget = 0.0

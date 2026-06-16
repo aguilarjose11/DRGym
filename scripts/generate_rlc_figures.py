@@ -30,7 +30,7 @@ RUN_RL_EVALUATION       = True   # trains a quick model if none exists
 RUN_ERCOT_CALIBRATION   = False  # model-validation figure (no network needed; already done)
 RUN_SCALABILITY         = False  # ~10 min for 50 episodes at N=500
 RUN_CVAR_ABLATION       = True
-FORCE_RETRAIN           = False  # set True to force N=50 PPO retraining   # credit-level sweep, ~3 min
+FORCE_RETRAIN           = False  # set True to force retraining all PPO seeds
 
 NUM_BUILDINGS           = 50     # Primary scale for paper experiments (synthetic mode)
 DEMAND_STRESS_THRESHOLD = 1000.0 # 10× default (20 kWh × 50 buildings)
@@ -43,6 +43,10 @@ DAILY_BUDGET_STD        = 2.0
 OVERDRAFT_PENALTY       = 0.05   # reward penalty per $ overdrafted past daily budget
 VIZ_EPISODE_DAYS        = 7
 # N_VIZ_EPISODES removed: demand statistics now use the 7-day trajectory directly
+
+# Multi-seed PPO settings (5 seeds → cross-seed mean ± std for statistical characterization)
+PPO_SEEDS               = [42, 123, 456, 789, 1337]
+QUICK_TRAIN_STEPS       = 200_000
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -332,6 +336,7 @@ if RUN_BASELINE_EVALUATION:
     from risk_aware_grid.baselines import (
         NoCreditPolicy, UniformCreditPolicy,
         RuleBasedPolicy, BudgetAwareRulePolicy,
+        ForecastAwareBudgetPolicy,
     )
 
     eval_env = make_env({
@@ -346,10 +351,11 @@ if RUN_BASELINE_EVALUATION:
     })
 
     BASELINES = {
-        "No Credit":    NoCreditPolicy(),
-        "Uniform":      UniformCreditPolicy(),
-        "Rule-Based":   RuleBasedPolicy(),
-        "Budget-Aware": BudgetAwareRulePolicy(),
+        "No Credit":       NoCreditPolicy(),
+        "Uniform":         UniformCreditPolicy(),
+        "Rule-Based":      RuleBasedPolicy(),
+        "Budget-Aware":    BudgetAwareRulePolicy(),
+        "Forecast-Aware":  ForecastAwareBudgetPolicy(),
     }
 
     baseline_results = {}
@@ -402,11 +408,12 @@ if RUN_BASELINE_EVALUATION:
     # Figure 5 — rlc_baseline_comparison.png
     # -----------------------------------------------------------------------
     bar_colors_map = {
-        "No Credit":    COLORS["no_credit"],
-        "Uniform":      COLORS["uniform"],
-        "Rule-Based":   COLORS["rule_based"],
-        "Budget-Aware": COLORS["budget_aware"],
-        "PPO":          COLORS["ppo"],
+        "No Credit":      COLORS["no_credit"],
+        "Uniform":        COLORS["uniform"],
+        "Rule-Based":     COLORS["rule_based"],
+        "Budget-Aware":   COLORS["budget_aware"],
+        "Forecast-Aware": COLORS["forecast_aware"],
+        "PPO":            COLORS["ppo"],
     }
     names   = list(baseline_results.keys())
     m_rew   = [baseline_results[n]["mean_reward"] for n in names]
@@ -457,136 +464,213 @@ else:
 
 
 # ===========================================================================
-# SECTION D — RL Evaluation (load pre-trained model)
+# SECTION D — Multi-Seed RL Evaluation
 # ===========================================================================
 
 if RUN_RL_EVALUATION:
     print("=" * 60)
-    print("Section D: RL Policy Evaluation")
+    print("Section D: Multi-Seed RL Policy Evaluation")
     print("=" * 60)
 
     try:
         from stable_baselines3 import PPO
+        from stable_baselines3.common.callbacks import BaseCallback
     except ImportError:
         print("  stable-baselines3 not installed — skipping RL evaluation.")
         RUN_RL_EVALUATION = False
 
 if RUN_RL_EVALUATION:
-    ppo_model = None
-    quick_model_path = MODELS_DIR / "rlc_ppo_quick.zip"
+    # -----------------------------------------------------------------------
+    # Shared callback class for collecting per-rollout rewards during training
+    # -----------------------------------------------------------------------
+    class _RewardLogCallback(BaseCallback):
+        """Logs mean episode reward and timestep after each rollout."""
+        def __init__(self):
+            super().__init__(verbose=0)
+            self.rewards: list = []
+            self.timesteps: list = []
 
-    # Backup and remove existing model if FORCE_RETRAIN is set
-    if FORCE_RETRAIN and quick_model_path.exists():
-        backup_path = str(quick_model_path).replace(".zip", "_n5_backup.zip")
-        shutil.move(str(quick_model_path), backup_path)
-        print(f"  [FORCE_RETRAIN] Backed up existing model to {Path(backup_path).name}")
+        def _on_rollout_end(self) -> None:
+            if len(self.model.ep_info_buffer) > 0:
+                rews = [ep["r"] for ep in self.model.ep_info_buffer]
+                self.rewards.append(float(np.mean(rews)))
+                self.timesteps.append(self.num_timesteps)
 
-    # Try quick model first, then legacy paths
-    candidate_paths = [str(quick_model_path)] + MODEL_PATHS
-    for cand in candidate_paths:
-        if os.path.exists(cand):
-            print(f"  Loading model: {cand}")
-            m = PPO.load(cand)
-            # Verify obs-space compatibility
-            _test_env = make_env({"num_buildings": NUM_BUILDINGS,
-                                  "episode_length_days": 1, "verbose": 0,
-                                  "random_start": False})
-            _obs, _ = _test_env.reset()
+        def _on_step(self) -> bool:
+            return True
+
+    # -----------------------------------------------------------------------
+    # Per-seed config shared across training and evaluation
+    # -----------------------------------------------------------------------
+    _seed_env_cfg = {
+        "num_buildings":          NUM_BUILDINGS,
+        "demand_stress_threshold": DEMAND_STRESS_THRESHOLD,
+        "episode_length_days":    1,
+        "verbose":                0,
+        "random_start":           False,
+        "daily_budget_mean":      DAILY_BUDGET_MEAN,
+        "daily_budget_std":       DAILY_BUDGET_STD,
+        "budget_overdraft_penalty": OVERDRAFT_PENALTY,
+    }
+
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+
+    # -----------------------------------------------------------------------
+    # Train or load one model per seed
+    # -----------------------------------------------------------------------
+    ppo_seed_models  = {}   # seed → trained PPO model
+    ppo_seed_logs    = {}   # seed → {"timesteps": [...], "rewards": [...]}
+
+    for _seed in PPO_SEEDS:
+        _model_path = MODELS_DIR / f"rlc_ppo_seed_{_seed}.zip"
+        _log_path   = MODELS_DIR / f"rlc_ppo_training_log_seed_{_seed}.json"
+
+        # Force-retrain: remove existing files
+        if FORCE_RETRAIN:
+            for _p in (_model_path, _log_path):
+                if _p.exists():
+                    _p.unlink()
+                    print(f"  [FORCE_RETRAIN] Removed {_p.name}")
+
+        # Try to load saved model
+        _loaded = False
+        if _model_path.exists():
+            _m = PPO.load(str(_model_path))
+            _test_env = make_env(_seed_env_cfg)
+            _obs_t, _ = _test_env.reset()
             _test_env.close()
             try:
-                m.predict(_obs, deterministic=True)
-                ppo_model = m
-                print("  Model compatible — skipping training.")
-                break
-            except ValueError as e:
-                print(f"  Obs-space mismatch ({e}), trying next candidate.")
+                _m.predict(_obs_t, deterministic=True)
+                ppo_seed_models[_seed] = _m
+                _loaded = True
+                print(f"  seed={_seed}: loaded {_model_path.name}")
+            except ValueError as _e:
+                print(f"  seed={_seed}: obs-space mismatch ({_e}), retraining.")
 
-    if ppo_model is None:
-        QUICK_TRAIN_STEPS = 200_000
-        print(f"  No compatible model found — training PPO at N={NUM_BUILDINGS} ({QUICK_TRAIN_STEPS//1000}k steps)...")
-        _train_env = make_env({"num_buildings": NUM_BUILDINGS,
-                               "demand_stress_threshold": DEMAND_STRESS_THRESHOLD,
-                               "episode_length_days": 1, "verbose": 0,
-                               "random_start": False})
-        ppo_model = PPO("MlpPolicy", _train_env, verbose=0,
-                        n_steps=512, batch_size=64, learning_rate=3e-4,
-                        ent_coef=0.01, clip_range=0.2)
+        if not _loaded:
+            print(
+                f"  seed={_seed}: training PPO ({QUICK_TRAIN_STEPS // 1000}k steps)...",
+                end=" ", flush=True,
+            )
+            _train_env = make_env(_seed_env_cfg)
+            _m = PPO(
+                "MlpPolicy", _train_env, verbose=0, seed=_seed,
+                n_steps=512, batch_size=64, learning_rate=3e-4,
+                ent_coef=0.01, clip_range=0.2,
+            )
+            _cb = _RewardLogCallback()
+            _m.learn(total_timesteps=QUICK_TRAIN_STEPS, callback=_cb)
+            _train_env.close()
+            _m.save(str(_model_path))
+            ppo_seed_models[_seed] = _m
+            if _cb.rewards:
+                _log = {"timesteps": _cb.timesteps, "rewards": _cb.rewards}
+                with open(_log_path, "w") as _f:
+                    json.dump(_log, _f)
+                print(f"done → saved to {_model_path.name}")
+            else:
+                print("done (no reward log)")
 
-        # Collect reward log during training via a proper SB3 BaseCallback
-        from stable_baselines3.common.callbacks import BaseCallback
+        # Load training log if available
+        if _log_path.exists():
+            with open(_log_path) as _f:
+                ppo_seed_logs[_seed] = json.load(_f)
 
-        _train_rewards: list = []
-        _train_timesteps: list = []
+    # -----------------------------------------------------------------------
+    # Evaluate every seed model
+    # -----------------------------------------------------------------------
+    eval_env = make_env(_seed_env_cfg)
+    ppo_seed_results = {}
 
-        class _RewardLogCallback(BaseCallback):
-            """Logs mean episode reward after each rollout collection."""
-            def __init__(self):
-                super().__init__(verbose=0)
-
-            def _on_rollout_end(self) -> None:
-                if len(self.model.ep_info_buffer) > 0:
-                    rews = [ep["r"] for ep in self.model.ep_info_buffer]
-                    _train_rewards.append(float(np.mean(rews)))
-                    _train_timesteps.append(self.num_timesteps)
-
-            def _on_step(self) -> bool:
-                return True
-
-        ppo_model.learn(total_timesteps=QUICK_TRAIN_STEPS,
-                        callback=_RewardLogCallback())
-        _train_env.close()
-        MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        ppo_model.save(quick_model_path)
-        print(f"  Quick model saved to {quick_model_path}")
-
-        # Save training log
-        if _train_rewards:
-            with open(TRAIN_LOG_PATH, "w") as _f:
-                json.dump({"timesteps": _train_timesteps,
-                           "rewards": _train_rewards}, _f)
-            print(f"  Training log saved to {TRAIN_LOG_PATH}")
-
-if RUN_RL_EVALUATION:
-    eval_env  = make_env({
-        "num_buildings": NUM_BUILDINGS,
-        "demand_stress_threshold": DEMAND_STRESS_THRESHOLD,
-        "episode_length_days": 1,
-        "verbose": 0,
-        "random_start": False,
-        "daily_budget_mean": DAILY_BUDGET_MEAN,
-        "daily_budget_std": DAILY_BUDGET_STD,
-        "budget_overdraft_penalty": OVERDRAFT_PENALTY,
-    })
-    print(f"  Evaluating PPO ({NUM_EVAL_EPISODES} episodes)...", end=" ", flush=True)
-    ppo_res  = evaluate_policy(eval_env, ppo_model,
+    for _seed, _model in ppo_seed_models.items():
+        print(f"  seed={_seed}: evaluating ({NUM_EVAL_EPISODES} eps)...", end=" ", flush=True)
+        _res = evaluate_policy(eval_env, _model,
                                n_episodes=NUM_EVAL_EPISODES, seed=EPISODE_SEED)
-    ppo_cvrs = ppo_res.get("cvars", [])
-    ppo_cvar = float(np.mean(ppo_cvrs)) if ppo_cvrs else float("nan")
+        ppo_seed_results[_seed] = _res
+        _cvr = float(np.mean(_res["cvars"])) if _res.get("cvars") else float("nan")
+        print(f"reward={_res['mean_reward']:7.3f}  CVaR={_cvr:.4f}")
     eval_env.close()
-    print(f"reward={ppo_res['mean_reward']:7.3f}  CVaR={ppo_cvar:.4f}")
+
+    # -----------------------------------------------------------------------
+    # Aggregate across seeds: cross-seed mean ± std
+    # -----------------------------------------------------------------------
+    _seed_mean_rewards = [ppo_seed_results[s]["mean_reward"] for s in PPO_SEEDS if s in ppo_seed_results]
+    _seed_mean_cvars   = [
+        float(np.mean(ppo_seed_results[s]["cvars"])) if ppo_seed_results[s].get("cvars") else float("nan")
+        for s in PPO_SEEDS if s in ppo_seed_results
+    ]
+    ppo_cross_mean_reward = float(np.mean(_seed_mean_rewards))
+    ppo_cross_std_reward  = float(np.std(_seed_mean_rewards, ddof=1)) if len(_seed_mean_rewards) > 1 else 0.0
+    ppo_cross_mean_cvar   = float(np.nanmean(_seed_mean_cvars))
 
     all_results = dict(baseline_results)
     all_results["PPO"] = {
-        "mean_reward": ppo_res["mean_reward"],
-        "std_reward":  ppo_res["std_reward"],
-        "mean_cvar":   ppo_cvar,
+        "mean_reward": ppo_cross_mean_reward,
+        "std_reward":  ppo_cross_std_reward,   # cross-seed variance (what reviewers want)
+        "mean_cvar":   ppo_cross_mean_cvar,
     }
 
-    # summary table
-    print(f"\n  {'Policy':20s}  {'Reward':>10s}  {'Std':>8s}  {'CVaR_95':>10s}")
-    print("  " + "-" * 54)
+    # -----------------------------------------------------------------------
+    # Summary table + Welch t-test vs. best non-PPO baseline
+    # -----------------------------------------------------------------------
+    print(f"\n  {'Policy':22s}  {'Reward':>10s}  {'±Std':>8s}  {'CVaR_95':>10s}")
+    print("  " + "-" * 58)
     for n, r in all_results.items():
-        print(f"  {n:20s}  {r['mean_reward']:10.3f}  {r['std_reward']:8.3f}  {r['mean_cvar']:10.4f}")
+        marker = " ← PPO" if n == "PPO" else ""
+        print(f"  {n:22s}  {r['mean_reward']:10.3f}  {r['std_reward']:8.3f}  {r['mean_cvar']:10.4f}{marker}")
+
+    # Statistical comparison: PPO vs. best non-PPO baseline (by mean reward)
+    _non_ppo = {n: r for n, r in all_results.items() if n != "PPO"}
+    if _non_ppo:
+        _best_baseline_name = max(_non_ppo, key=lambda n: _non_ppo[n]["mean_reward"])
+        # Pool all episode rewards from every PPO seed for the t-test
+        _ppo_all_rewards = []
+        for _s in PPO_SEEDS:
+            if _s in ppo_seed_results:
+                _ppo_all_rewards.extend(ppo_seed_results[_s]["rewards"])
+        # Collect baseline episode rewards with the same eval env setup
+        _bl_eval_env = make_env(_seed_env_cfg)
+        from risk_aware_grid.baselines import (
+            NoCreditPolicy, UniformCreditPolicy,
+            RuleBasedPolicy, BudgetAwareRulePolicy,
+            ForecastAwareBudgetPolicy,
+        )
+        _bl_pol_map = {
+            "No Credit":      NoCreditPolicy(),
+            "Uniform":        UniformCreditPolicy(),
+            "Rule-Based":     RuleBasedPolicy(),
+            "Budget-Aware":   BudgetAwareRulePolicy(),
+            "Forecast-Aware": ForecastAwareBudgetPolicy(),
+        }
+        if _best_baseline_name in _bl_pol_map:
+            _bl_res = evaluate_policy(
+                _bl_eval_env, _bl_pol_map[_best_baseline_name],
+                n_episodes=NUM_EVAL_EPISODES * len(PPO_SEEDS), seed=EPISODE_SEED,
+            )
+            _bl_eval_env.close()
+            _bl_all_rewards = _bl_res["rewards"]
+
+            from experiment_utils import welch_t_test
+            _ttest = welch_t_test(np.array(_ppo_all_rewards), np.array(_bl_all_rewards))
+            print(
+                f"\n  Welch t-test  PPO vs. {_best_baseline_name}:\n"
+                f"    t={_ttest['t_statistic']:.3f}  p={_ttest['p_value']:.4f}"
+                f"  Cohen's d={_ttest['cohens_d']:.3f}"
+                f"  (n_PPO={len(_ppo_all_rewards)}, n_BL={len(_bl_all_rewards)})"
+            )
+        else:
+            _bl_eval_env.close()
 
     # -----------------------------------------------------------------------
     # Figure 6 — rlc_policy_comparison.png
     # -----------------------------------------------------------------------
     bar_colors_map = {
-        "No Credit":    COLORS["no_credit"],
-        "Uniform":      COLORS["uniform"],
-        "Rule-Based":   COLORS["rule_based"],
-        "Budget-Aware": COLORS["budget_aware"],
-        "PPO":          COLORS["ppo"],
+        "No Credit":      COLORS["no_credit"],
+        "Uniform":        COLORS["uniform"],
+        "Rule-Based":     COLORS["rule_based"],
+        "Budget-Aware":   COLORS["budget_aware"],
+        "Forecast-Aware": COLORS["forecast_aware"],
+        "PPO":            COLORS["ppo"],
     }
     names  = list(all_results.keys())
     m_rew  = [all_results[n]["mean_reward"] for n in names]
@@ -596,45 +680,54 @@ if RUN_RL_EVALUATION:
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.5))
 
-    # left: training curve (if log exists)
-    if TRAIN_LOG_PATH.exists():
-        with open(TRAIN_LOG_PATH) as f:
-            tlog = json.load(f)
-        ts      = np.array(tlog["timesteps"]) / 1_000
-        rewards = np.array(tlog["rewards"])
-        ax1.plot(ts, rewards, color=COLORS["ppo"], lw=1.2, alpha=0.5,
-                 label="Raw (per rollout)")
-        w = max(3, len(rewards) // 8)
-        if len(rewards) >= w:
-            smooth  = np.convolve(rewards, np.ones(w) / w, mode="valid")
-            ts_sm   = ts[w // 2: w // 2 + len(smooth)]
-            ax1.plot(ts_sm, smooth, color=COLORS["ppo"], lw=2.5, label="Smoothed")
+    # ---- left panel: multi-seed training curve (mean ± 1σ band) ----
+    _seed_logs_available = [ppo_seed_logs[s] for s in PPO_SEEDS if s in ppo_seed_logs]
+    if _seed_logs_available:
+        # Interpolate all logs to a common x-axis (100 evenly-spaced points)
+        _ts_max = max(log["timesteps"][-1] for log in _seed_logs_available)
+        _ts_min = min(log["timesteps"][0]  for log in _seed_logs_available)
+        _common_ts = np.linspace(_ts_min, _ts_max, 100)
+        _interp_curves = []
+        for _log in _seed_logs_available:
+            _ts  = np.array(_log["timesteps"])
+            _rws = np.array(_log["rewards"])
+            _interp_curves.append(np.interp(_common_ts, _ts, _rws))
+        _curves  = np.array(_interp_curves)         # shape (n_seeds, 100)
+        _mean_c  = _curves.mean(axis=0)
+        _std_c   = _curves.std(axis=0, ddof=1) if len(_curves) > 1 else np.zeros_like(_mean_c)
+        _ts_k    = _common_ts / 1_000
+
+        ax1.fill_between(_ts_k, _mean_c - _std_c, _mean_c + _std_c,
+                         alpha=0.25, color=COLORS["ppo"], label="±1σ across seeds")
+        ax1.plot(_ts_k, _mean_c, color=COLORS["ppo"], lw=2.5, label=f"Mean ({len(_curves)} seeds)")
         ax1.set_xlabel("Environment steps (thousands)")
         ax1.set_ylabel("Mean episode reward")
-        ax1.set_title("(a) PPO Learning Curve")
+        ax1.set_title(f"(a) PPO Learning Curve ({len(PPO_SEEDS)} seeds)")
         ax1.legend(fontsize=9)
     else:
         ax1.text(0.5, 0.5,
-                 "Training log not available.\nRun with RUN_RL_TRAINING=True\nin the notebook to generate.",
+                 "Training logs not available.\nSet FORCE_RETRAIN=True to regenerate.",
                  ha="center", va="center", transform=ax1.transAxes,
                  fontsize=10, color="gray",
                  bbox=dict(boxstyle="round,pad=0.5", facecolor="#f5f5f5", alpha=0.8))
-        ax1.set_title("(a) PPO Learning Curve")
+        ax1.set_title(f"(a) PPO Learning Curve ({len(PPO_SEEDS)} seeds)")
         ax1.set_xlabel("Environment steps (thousands)")
         ax1.set_ylabel("Mean episode reward")
 
-    # right: final comparison
+    # ---- right panel: final policy comparison with cross-seed error bars ----
     bars = ax2.bar(x, m_rew, 0.6, yerr=s_rew, capsize=5,
                    color=clrs, alpha=0.85, zorder=2,
                    error_kw={"elinewidth": 1.5, "ecolor": "#333333"})
-    # bold outline on PPO bar
     if "PPO" in names:
         bars[names.index("PPO")].set_edgecolor(COLORS["ppo"])
         bars[names.index("PPO")].set_linewidth(2.0)
     ax2.set_xticks(x)
     ax2.set_xticklabels(names, rotation=20, ha="right", fontsize=9)
     ax2.set_ylabel("Mean episode reward")
-    ax2.set_title("(b) Final Policy Comparison (higher is better)")
+    ax2.set_title(
+        f"(b) Final Policy Comparison\n"
+        f"(PPO ± bars = cross-seed std, n={len(PPO_SEEDS)})"
+    )
     ax2.axhline(0, color="gray", ls="--", lw=0.8, alpha=0.6)
     ax2.grid(axis="y", alpha=0.3, zorder=1)
 
@@ -872,6 +965,7 @@ if RUN_SCALABILITY:
     from risk_aware_grid.baselines import (
         NoCreditPolicy, UniformCreditPolicy,
         RuleBasedPolicy, BudgetAwareRulePolicy,
+        ForecastAwareBudgetPolicy,
     )
 
     scalability_config = {
