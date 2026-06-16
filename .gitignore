@@ -1,4 +1,6 @@
 # Custom Ignores
+!DRGym_overview.png
+
 .obsidian
 CLAUDE.md
 *.json
