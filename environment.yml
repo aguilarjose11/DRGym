@@ -1,0 +1,60 @@
+# =============================================================================
+# DR-Gym Conda/Mamba Environment
+# =============================================================================
+# Create environment: mamba env create -f environment.yml
+# Activate: mamba activate dr-gym
+# Update: mamba env update -f environment.yml --prune
+# =============================================================================
+
+name: dr-gym
+channels:
+  - conda-forge
+  - pytorch
+  - defaults
+
+dependencies:
+  # Python version
+  - python>=3.10,<3.12
+
+  # Core scientific stack (MUST come from conda to avoid binary issues)
+  - numpy>=1.24.0,<2.0.0
+  - pandas>=2.0.0
+  - scipy>=1.10.0
+
+  # RL framework
+  - gymnasium>=0.29.0
+
+  # PyTorch (CPU version - change for GPU support)
+  # For CUDA: replace with pytorch-cuda=12.1 and add nvidia channel
+  - pytorch>=2.0.0
+  - cpuonly  # Remove this line if using GPU
+
+  # RL training libraries
+  - stable-baselines3>=2.1.0
+  - sb3-contrib>=2.1.0
+
+  # Visualization
+  - matplotlib>=3.7.0
+  - seaborn>=0.12.0
+
+  # Jupyter environment
+  - jupyterlab>=4.0.0
+  - ipykernel>=6.25.0
+  - ipywidgets>=8.0.0
+  - tqdm>=4.65.0
+
+  # Configuration
+  - pyyaml>=6.0
+
+  # Testing
+  - pytest>=7.4.0
+  - pytest-cov>=4.1.0
+
+  # HTTP/API
+  - requests>=2.31.0
+
+  # pip-only packages (not available on conda-forge)
+  - pip
+  - pip:
+      - CityLearn>=2.1.0
+      - gridstatus>=0.25.0
