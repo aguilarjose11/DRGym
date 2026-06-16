@@ -4,6 +4,8 @@
 [![Gymnasium](https://img.shields.io/badge/Gymnasium-compatible-green.svg)](https://gymnasium.farama.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
+![DRGym Visual Overview of Simulator Package](DRGym_overview.png)
+
 DR-Gym is a Gymnasium-compatible reinforcement learning environment for **dynamic credit allocation** in electricity markets. An RL agent acts as an economic aggregator issuing hourly electricity bill credits to protect consumers from price spikes while optimizing Conditional Value-at-Risk (CVaR) objectives.
 
 ## Overview
