@@ -1,3 +1,14 @@
+# Custom Ignores
+!DRGym_overview.png
+
+.obsidian
+CLAUDE.md
+*.json
+*.pdf
+docs/*
+figures/*
+notebooks/models/*
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
