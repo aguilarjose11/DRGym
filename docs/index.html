@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="DR-Gym: an open-source, Gymnasium-compatible reinforcement learning environment for risk-aware electric utility demand-response optimization. RLC 2026." />
+  <title>DR-Gym — Towards Affordable Energy (RLC 2026)</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9A%A1%3C/text%3E%3C/svg%3E" />
+  <meta property="og:title" content="DR-Gym: Towards Affordable Energy" />
+  <meta property="og:description" content="A Gymnasium-compatible RL environment for market-level, risk-aware electric utility demand-response. RLC 2026." />
+  <meta property="og:image" content="assets/figures/architecture_overview.png" />
+  <link rel="stylesheet" href="assets/css/style.css" />
+</head>
+<body>
+  <nav class="topbar">
+    <div class="container inner">
+      <a class="brand" href="#top"><span class="bolt">⚡</span> DR-Gym</a>
+      <div class="navlinks">
+        <a href="#overview">Overview</a>
+        <a href="#design">Design</a>
+        <a href="#validation">Validation</a>
+        <a href="#risk">Risk-Aware</a>
+        <a href="#results">Results</a>
+        <a href="#compare">Comparison</a>
+        <a href="#start">Get Started</a>
+        <a href="#bibtex">BibTeX</a>
+      </div>
+      <button class="theme-toggle" type="button" title="Toggle theme">☾</button>
+    </div>
+  </nav>
+
+  <main id="top">
+    <header class="hero container">
+      <div class="venue">RLC 2026 · Reinforcement Learning Conference</div>
+      <h1>DR-<span class="accent">Gym</span></h1>
+      <p class="subtitle">Towards Affordable Energy: A Gymnasium Environment for Electric Utility Demand-Response Programs</p>
+      <p class="authors">Jose E. Aguilar Escamilla &nbsp;·&nbsp; Lingdong Zhou &nbsp;·&nbsp; Xiangqi Zhu &nbsp;·&nbsp; Huazheng Wang</p>
+      <p class="affiliation">Department of Electrical Engineering and Computer Science, Oregon State University</p>
+      <div class="button-row">
+        <a class="pill" href="assets/paper/DRGym_RLC2026.pdf">📄 Paper (PDF)</a>
+        <a class="pill" href="https://github.com/aguilarjose11/DRGym">💻 Code</a>
+        <a class="pill ghost" href="#start">🚀 Quickstart</a>
+        <a class="pill ghost" href="#bibtex">❝ ❞ BibTeX</a>
+      </div>
+      <p class="tldr"><b>TL;DR.</b> Wholesale electricity prices can spike to catastrophic levels during extreme weather, and demand-response credits are a promising way to shield consumers — but there was no standardized RL environment for training the <i>utility's</i> credit-issuance policy. <b>DR-Gym</b> fills that gap: a Gymnasium-compatible environment with a regime-switching wholesale market model calibrated to CAISO/ERCOT, physics-based building demand from CityLearn/ResStock, a heterogeneous customer response model, and a configurable multi-objective reward with a native, plug-and-play risk-aware (CVaR) term.</p>
+    </header>
+
+    <section class="stat-strip container" aria-label="Motivating statistics">
+      <div class="stat-grid">
+        <div class="stat-card">
+          <div class="stat-num">$9,000/MWh</div>
+          <div class="stat-label">ERCOT's system-wide price cap, sustained for 72+ consecutive hours during Winter Storm Uri (Feb. 2021)</div>
+          <div class="stat-source">FERC/NERC, 2021</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">$10,000+</div>
+          <div class="stat-label">Bills faced by some residential customers exposed directly to wholesale price volatility</div>
+          <div class="stat-source">FERC/NERC, 2021</div>
+        </div>
+        <div class="stat-card blue">
+          <div class="stat-num">20–72%</div>
+          <div class="stat-label">Acceptance-rate range reported across 15 large-scale residential demand-response pilots</div>
+          <div class="stat-source">Faruqui &amp; Sergici, 2010</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="overview">
+      <div class="container">
+        <div class="section-title"><span class="kicker">Why DR-Gym</span>
+          <h2>A market-level testbed, not another device controller.</h2>
+          <p>Existing open-source environments (e.g., CityLearn) put the agent in charge of a single building's HVAC or battery. DR-Gym puts the agent in the role of the <b>electric utility</b> itself — issuing an hourly bill credit to a whole population of buildings under wholesale price uncertainty and a hard operating budget.</p>
+        </div>
+        <div class="contrib-grid">
+          <div class="contrib-card">
+            <div class="num">1</div>
+            <h3>First market-level DR Gym environment</h3>
+            <p>The first standardized Gymnasium environment for electric-utility-level demand response via credit issuance, complete with baselines, validation experiments, and reproducible data snapshots.</p>
+          </div>
+          <div class="contrib-card">
+            <div class="num">2</div>
+            <h3>Calibrated, closed-loop realism</h3>
+            <p>A regime-switching price-spike process with temperature coupling, validated against CAISO/ERCOT statistics, and a heterogeneous logistic customer-acceptance model calibrated to empirical DR trial data.</p>
+          </div>
+          <div class="contrib-card">
+            <div class="num">3</div>
+            <h3>Configurable, risk-aware reward</h3>
+            <p>A multi-objective reward with a plug-and-play risk term. PPO outperforms four literature baselines on the composite objective while achieving lower CVaR on consumer bills and staying revenue-positive.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="design">
+      <div class="container">
+        <div class="section-title"><span class="kicker">Architecture</span>
+          <h2>Six components, one hourly decision.</h2>
+          <p>Every <code>env.step(action)</code> call runs the same pipeline: the agent's credit rate flows through building demand, market pricing, customer response, grid stress, and budget accounting to produce the next observation and reward.</p>
+        </div>
+
+        <div class="pipeline">
+          <div class="pipe-step"><span class="ico">🎛️</span><b>Action</b>Credit rate $/kWh</div>
+          <div class="pipe-step"><span class="ico">🏠</span><b>BuildingSimulator</b>Per-building demand</div>
+          <div class="pipe-step"><span class="ico">📈</span><b>MarketModel</b>Wholesale price + forecast</div>
+          <div class="pipe-step"><span class="ico">👥</span><b>CustomerResponse</b>Acceptance &amp; reduction</div>
+          <div class="pipe-step"><span class="ico">🗼</span><b>GridStress</b>Normalized indicators</div>
+          <div class="pipe-step"><span class="ico">🎯</span><b>RewardComputer</b>Multi-objective + CVaR</div>
+        </div>
+
+        <figure class="arch-figure">
+          <img src="assets/figures/architecture_overview.png" alt="DR-Gym architecture: external data sources (CityLearn, weather, market data) feed six internal components inside DemandResponseEnv, exchanging observation, action, and reward with the RL agent." loading="lazy" />
+        </figure>
+        <p class="fig-caption">DR-Gym is built from six loosely-coupled components that can be individually reconfigured or replaced — e.g. swap in a live price feed, a different customer behavior model, or a physics-based grid-stress calculator, without touching the agent-facing interface.</p>
+
+        <details class="more-detail">
+          <summary>Show detailed component data-flow (variables &amp; signals)</summary>
+          <div class="detail-body">
+            <figure class="arch-figure" style="margin-top:6px">
+              <img src="assets/figures/architecture_detailed.png" alt="Detailed DR-Gym data flow: building demand d_i,t and temperature T_t feed GridStressCalculator and RewardComputer; MarketModel produces price p_t; OpSavingsGenerator tracks budget B_t; the agent receives 32-dim observation s_t and reward r_t, and returns action a_t = c_t." loading="lazy" />
+            </figure>
+            <p class="fig-caption">Every component exposes <code>reset()</code> and is reconstructed fresh on <code>env.reset()</code>. Configuration is a plain Python <code>dict</code> passed to every component at construction time.</p>
+          </div>
+        </details>
+
+        <div class="two-col" style="margin-top:44px">
+          <div class="card">
+            <h3>MDP formulation</h3>
+            <p>DR-Gym is an episodic MDP <span class="math" style="font-size:16px">𝓜 = ⟨𝒮, 𝒜, P, R, γ⟩</span>. At each hour, the agent observes state <span class="math" style="font-size:16px">s<sub>t</sub> ∈ ℝ³²</span> (hourly mode) and selects a credit rate <span class="math" style="font-size:16px">a<sub>t</sub> = c<sub>t</sub> ∈ [0, c<sub>max</sub>]</span>.</p>
+            <p><b>Action space:</b> continuous <code>Box(0, c_max, shape=(1,))</code>, default <code>c_max = $0.10/kWh</code>.</p>
+            <p><b>Revenue:</b> <span class="math" style="font-size:15.5px">R<sub>t</sub> = (p<sub>retail</sub> − c<sub>t</sub> − p<sub>t</sub>) · D<sub>t</sub></span></p>
+            <p><b>Consumer cost:</b> <span class="math" style="font-size:15.5px">C<sub>t</sub> = (p<sub>retail</sub> − c<sub>t</sub>) · D<sub>t</sub></span></p>
+            <p><b>Budget:</b> a daily budget <i>B</i> caps total credits paid; unspent budget rolls over at rate 0.95.</p>
+          </div>
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>Indices</th><th>Feature</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">0–1</td><td>Hour of day, day of week</td></tr>
+                <tr><td class="mono">2–3</td><td>Aggregate demand, wholesale price</td></tr>
+                <tr><td class="mono">4–7</td><td>4-hour price forecast</td></tr>
+                <tr><td class="mono">8</td><td>Temperature</td></tr>
+                <tr><td class="mono">9–12</td><td>Stress indicators (demand, price, thermal, overall)</td></tr>
+                <tr><td class="mono">13–14</td><td>Available budget, last credit issued</td></tr>
+                <tr><td class="mono">15–24</td><td>Per-building individual loads</td></tr>
+                <tr><td class="mono">25–29</td><td>5-hour demand history</td></tr>
+                <tr><td class="mono">30–31</td><td>Cumulative credits issued, episode day</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="validation">
+      <div class="container">
+        <div class="section-title"><span class="kicker">Simulator Validation</span>
+          <h2>Calibrated against real market and building data.</h2>
+          <p>Wholesale prices are benchmarked against CAISO/ERCOT day-ahead statistics via the <code>gridstatus</code> library; building demand is benchmarked against the underlying CityLearn/ResStock source data.</p>
+        </div>
+        <div class="fig-grid">
+          <figure class="plot">
+            <img src="assets/figures/rlc_price_dynamics.png" alt="Wholesale price dynamics: 7-day trajectory with spike storms and heavy-tailed log-scale price distribution" loading="lazy" />
+            <figcaption><b>Wholesale price dynamics.</b> Regime-switching storms cluster over multiple hours (mean ≈7h) rather than isolated spikes; AR(1) autocorrelation ρ̂₁ ≈ 0.85, within the 0.78–0.93 range reported for CAISO/PJM/Nord Pool.</figcaption>
+          </figure>
+          <figure class="plot">
+            <img src="assets/figures/rlc_building_demand.png" alt="Aggregate building demand profile across 50 buildings and 40 episodes, showing morning ramp and evening peak" loading="lazy" />
+            <figcaption><b>Building demand.</b> EnergyPlus/ResStock profiles reproduce the expected bimodal residential pattern — morning ramp (6–9h) and evening peak (17–21h) — with realistic inter-building variability.</figcaption>
+          </figure>
+          <figure class="plot">
+            <img src="assets/figures/rlc_customer_response.png" alt="Customer acceptance curves by archetype and fatigue decay over consecutive activations" loading="lazy" />
+            <figcaption><b>Customer response.</b> Weighted-average acceptance at c=$0.05/kWh is ≈0.65, matching the 20–72% empirical DR-pilot range; the fatigue mechanic captures declining participation under repeated activation.</figcaption>
+          </figure>
+          <figure class="plot">
+            <img src="assets/figures/rlc_scalability.png" alt="Scalability ablation comparing baseline policies at N=50 and N=500 buildings" loading="lazy" />
+            <figcaption><b>Scalability.</b> Re-evaluating all baselines at N=500 buildings (commercial-portfolio scale) preserves rank ordering, confirming the signal structure is stable across population sizes.</figcaption>
+          </figure>
+        </div>
+
+        <details class="more-detail" style="max-width:none">
+          <summary>Show full ERCOT day-ahead calibration (4-panel validation)</summary>
+          <div class="detail-body">
+            <figure class="plot" style="max-width:1000px;margin:6px auto 0">
+              <img src="assets/figures/rlc_ercot_calibration.png" alt="Four-panel ERCOT calibration: TOU base profile vs literature range, AR(1) residual distribution, hourly spike rate, and a 7-day Winter-Storm-Uri-analog trajectory" loading="lazy" />
+              <figcaption><b>(a)</b> TOU base falls within ERCOT literature ranges. <b>(b)</b> AR(1) noise σ=0.020 $/kWh, within the [0.015, 0.025] literature range. <b>(c)</b> Storm-driven level-crossings exceed discrete-event counts because one storm causes multiple crossings — expected given <code>spike_exit_prob=0.15</code> (≈7h mean storm duration). <b>(d)</b> A 7-day Uri-analog stress test with elevated spike entry and temperature boost.</figcaption>
+            </figure>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section id="risk">
+      <div class="container">
+        <div class="section-title"><span class="kicker">Reward Design</span>
+          <h2>Multi-objective, and risk-aware by default.</h2>
+          <p>The reward balances utility revenue, consumer welfare, and grid stress — with an optional, plug-and-play risk-aware penalty on the tail of the consumer bill distribution.</p>
+        </div>
+        <div class="eq-card">
+          <div class="eq-label">Per-step reward</div>
+          <div class="math">
+            r<sub>t</sub> &nbsp;=&nbsp; λ<sub>s</sub>
+            <big>(</big>
+            &nbsp;w<sub>R</sub>·R<sub>t</sub>/N &nbsp;−&nbsp; w<sub>C</sub>·C<sub>t</sub>/N &nbsp;−&nbsp; w<sub>σ</sub>·σ<sub>t</sub><sup>overall</sup> &nbsp;−&nbsp; w<sub>risk</sub>·Δrisk<sub>t</sub>
+            <big>)</big>
+          </div>
+          <div class="eq-terms">
+            <div class="eq-term"><b>R_t, C_t</b> — utility revenue and consumer cost this step</div>
+            <div class="eq-term"><b>σ_t^overall</b> — weighted grid-stress indicator ∈ [0,1]</div>
+            <div class="eq-term"><b>Δrisk_t</b> — change in a running risk measure over consumer bills (e.g. CVaR); any risk-aware measure can be swapped in</div>
+            <div class="eq-term"><b>(w_R, w_C, w_σ, w_risk)</b> — configurable weights; default (0.3, 0.5, 0.2, 0.3)</div>
+          </div>
+        </div>
+
+        <div class="fig-grid wide" style="margin-top:22px">
+          <figure class="plot" style="max-width:900px;margin:0 auto">
+            <img src="assets/figures/rlc_cvar_ablation.png" alt="CVaR-revenue trade-off frontier: sweeping uniform credit level from 0 to 0.10 dollars per kWh traces a Pareto frontier between mean reward and CVaR of consumer bills" loading="lazy" />
+            <figcaption><b>The risk–revenue trade-off is real and tunable.</b> Sweeping a uniform credit policy from $0 to $0.10/kWh traces a clean Pareto frontier: higher credit levels monotonically reduce CVaR<sub>0.95</sub> of consumer bills at a modest revenue cost — exactly the trade-off the reward is designed to expose to risk-aware algorithms (CVaR-PPO, WCSAC, distributional RL).</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="results">
+      <div class="container">
+        <div class="section-title"><span class="kicker">Learning Experiments</span>
+          <h2>The environment is learnable, and risk-reducing.</h2>
+          <p>PPO (Stable-Baselines3) trained for 2M steps against four hand-designed baselines from the literature. The goal is not state-of-the-art performance — it's demonstrating that DR-Gym's design produces a challenging, tractable, and meaningfully risk-sensitive learning signal.</p>
+        </div>
+        <div class="fig-grid">
+          <figure class="plot">
+            <img src="assets/figures/rlc_policy_comparison.png" alt="PPO learning curve over training and final policy comparison against four baselines" loading="lazy" />
+            <figcaption><b>Training &amp; final comparison.</b> PPO converges within ~5×10⁵ steps and achieves the highest mean evaluation reward among all tested policies.</figcaption>
+          </figure>
+          <figure class="plot">
+            <img src="assets/figures/rlc_baseline_comparison.png" alt="Mean episode reward and CVaR of consumer bills across No-Credit, Uniform, Rule-Based, Budget-Aware, and PPO policies" loading="lazy" />
+            <figcaption><b>Consumer protection.</b> PPO achieves the lowest CVaR<sub>0.95</sub> on consumer bills of any policy tested, while No-Credit — despite the highest raw revenue — leaves consumers most exposed to tail risk.</figcaption>
+          </figure>
+        </div>
+        <div class="findings">
+          <div class="finding">
+            <h4><span class="tick">✓</span>Revenue preservation</h4>
+            <p>Despite issuing more credits than No-Credit, PPO maintains positive utility revenue across all pricing scenarios.</p>
+          </div>
+          <div class="finding">
+            <h4><span class="tick">✓</span>Budget efficiency</h4>
+            <p>PPO uses 72–85% of the daily budget (vs. 100% for Uniform, &lt;40% for No-Credit) — selective rather than exhaustive.</p>
+          </div>
+          <div class="finding">
+            <h4><span class="tick">✓</span>CVaR reduction</h4>
+            <p>PPO reduces CVaR<sub>0.95</sub> of per-building episode bills by 18–24% relative to No-Credit across pricing seeds.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="compare">
+      <div class="container">
+        <div class="section-title"><span class="kicker">Related Environments</span>
+          <h2>How DR-Gym differs.</h2>
+          <p>Existing open-source energy RL environments target device-level control or transmission-level topology. DR-Gym is the retail-market layer in between: a price-taking utility choosing how much to pay consumers to curtail.</p>
+        </div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>Feature</th><th class="hl-col">DR-Gym (ours)</th><th>CityLearn</th><th>Sinergym</th><th>Grid2Op</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Target agent role</td>
+                <td class="hl-col">Market-level utility (DR credit pricing)</td>
+                <td>Building controller (HVAC/battery)</td>
+                <td>Building controller (thermostat)</td>
+                <td>System operator (topology)</td>
+              </tr>
+              <tr>
+                <td>Risk objective</td>
+                <td class="hl-col">Risk-aware &amp; neutral (CVaR built in)</td>
+                <td>Risk-neutral (expected cost)</td>
+                <td>Risk-neutral (energy vs. comfort)</td>
+                <td>Risk-neutral (margin)</td>
+              </tr>
+              <tr>
+                <td>Extreme events</td>
+                <td class="hl-col">Markov regime-switching spikes</td>
+                <td>Historical static weather/pricing</td>
+                <td>Historical/simulated TMY weather</td>
+                <td>Static historical scenarios</td>
+              </tr>
+              <tr>
+                <td>Human behavior</td>
+                <td class="hl-col">Stochastic fatigue, 4 archetypes</td>
+                <td>N/A (compliant devices)</td>
+                <td>N/A (compliant devices)</td>
+                <td>N/A (inelastic loads)</td>
+              </tr>
+              <tr>
+                <td>Demand coupling</td>
+                <td class="hl-col">Temperature-coupled synthetic &amp; ResStock</td>
+                <td>Physics-based thermal dynamics</td>
+                <td>EnergyPlus co-simulation</td>
+                <td>PandaPower / AC-DC power flows</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="start">
+      <div class="container">
+        <div class="section-title"><span class="kicker">Get Started</span>
+          <h2>Install and run in a minute.</h2>
+          <p>DR-Gym is a standard Gymnasium environment — it drops into any RL library that speaks the Gym interface (Stable-Baselines3, CleanRL, Ray RLlib).</p>
+        </div>
+        <div class="two-col">
+          <div>
+            <div class="code-block" style="margin-bottom:14px">
+<span class="cm"># create the environment</span><br/>
+mamba env create -f environment.yml<br/>
+mamba activate dr-gym<br/>
+pip install -e .
+            </div>
+          </div>
+          <div>
+            <div class="code-block">
+<span class="kw">from</span> risk_aware_grid.env <span class="kw">import</span> DemandResponseEnv<br/>
+<br/>
+env = DemandResponseEnv(config={<span class="st">'num_buildings'</span>: 50})<br/>
+obs, info = env.reset(seed=42)<br/>
+<span class="kw">for</span> _ <span class="kw">in</span> range(24):<br/>
+&nbsp;&nbsp;action = env.action_space.sample()<br/>
+&nbsp;&nbsp;obs, reward, terminated, truncated, info = env.step(action)<br/>
+&nbsp;&nbsp;<span class="kw">if</span> terminated:<br/>
+&nbsp;&nbsp;&nbsp;&nbsp;print(f<span class="st">"Episode CVaR: {info['episode_cvar']:.4f}"</span>)
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="limitations">
+      <div class="container">
+        <div class="section-title"><span class="kicker">Honest Accounting</span>
+          <h2>Limitations &amp; future work.</h2>
+        </div>
+        <div class="limit-list">
+          <div class="limit-item">
+            <div class="dot"></div>
+            <div>
+              <h4>Feedback parameters are literature-informed defaults</h4>
+              <p>Demand-persistence decay (γ=0.9) and price-elasticity (λ=0.001) are set from the literature rather than fit to a specific DR program; empirical calibration is future work.</p>
+            </div>
+          </div>
+          <div class="limit-item">
+            <div class="dot"></div>
+            <div>
+              <h4>PPO is a proof of concept, not a benchmark ceiling</h4>
+              <p>We use standard PPO to validate learnability. Benchmarking risk-aware algorithms (CVaR-PPO, WCSAC, distributional RL) against risk-neutral baselines is a natural next step.</p>
+            </div>
+          </div>
+          <div class="limit-item">
+            <div class="dot"></div>
+            <div>
+              <h4>Customer archetypes come from survey ranges</h4>
+              <p>The four archetype parameters are drawn from published survey ranges rather than fit to one dataset. Calibration to Pecan Street or LBNL DR pilot data is a planned direction.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="bibtex">
+      <div class="container final-grid">
+        <div>
+          <div class="section-title left" style="margin-bottom:16px"><h2>Takeaways</h2></div>
+          <div class="takeaways">
+            <article class="takeaway"><h3>Market-level, not device-level</h3><p>DR-Gym is the first standardized testbed for the electric-utility credit-issuance decision itself.</p></article>
+            <article class="takeaway"><h3>Risk-aware by design</h3><p>A native, configurable CVaR term exposes the revenue–tail-risk trade-off directly in the reward.</p></article>
+            <article class="takeaway"><h3>Calibrated and learnable</h3><p>Validated against CAISO/ERCOT and ResStock data; PPO reliably beats hand-designed baselines.</p></article>
+          </div>
+        </div>
+        <div class="resource-card">
+          <h2>Resources</h2>
+          <p>Paper, code, and citation.</p>
+          <div class="resource-buttons">
+            <a class="pill" href="assets/paper/DRGym_RLC2026.pdf">Paper PDF</a>
+            <a class="pill" href="https://github.com/aguilarjose11/DRGym">Code</a>
+          </div>
+          <details class="bibtex">
+            <summary>BibTeX</summary>
+            <pre><code>@inproceedings{aguilar2026drgym,
+  title     = {Towards Affordable Energy: A Gymnasium Environment for
+               Electric Utility Demand-Response Program},
+  author    = {Aguilar Escamilla, Jose E. and Zhou, Lingdong and
+               Zhu, Xiangqi and Wang, Huazheng},
+  booktitle = {Reinforcement Learning Conference (RLC)},
+  year      = {2026}
+}</code></pre>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>DR-Gym is released under the MIT License. Code: <a href="https://github.com/aguilarjose11/DRGym">github.com/aguilarjose11/DRGym</a></p>
+      <p>Supported in part by NSF grant IIS-2403401. Views and conclusions are those of the authors.</p>
+      <p>Contact: <a href="mailto:aguijose@oregonstate.edu">aguijose@oregonstate.edu</a> — Oregon State University</p>
+    </div>
+  </footer>
+
+  <script src="assets/js/main.js"></script>
+</body>
+</html>

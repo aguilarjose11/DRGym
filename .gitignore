@@ -5,7 +5,7 @@
 CLAUDE.md
 *.json
 *.pdf
-docs/*
+docs/Documentation/*
 figures/*
 notebooks/models/*
 
