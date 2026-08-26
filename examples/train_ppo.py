@@ -74,6 +74,7 @@ def train_ppo(
         clip_range=0.2,
         verbose=1,
         seed=seed,
+        device="cpu"
     )
 
     # Create evaluation callback

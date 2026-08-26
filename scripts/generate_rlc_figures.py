@@ -24,12 +24,12 @@ warnings.filterwarnings("ignore")
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-RUN_DATA_VISUALIZATION  = True
+RUN_DATA_VISUALIZATION  = False
 RUN_BASELINE_EVALUATION = True
-RUN_RL_EVALUATION       = True   # trains a quick model if none exists
+RUN_RL_EVALUATION       = False   # trains a quick model if none exists
 RUN_ERCOT_CALIBRATION   = False  # model-validation figure (no network needed; already done)
 RUN_SCALABILITY         = False  # ~10 min for 50 episodes at N=500
-RUN_CVAR_ABLATION       = True
+RUN_CVAR_ABLATION       = False
 FORCE_RETRAIN           = False  # set True to force retraining all PPO seeds
 
 NUM_BUILDINGS           = 50     # Primary scale for paper experiments (synthetic mode)
@@ -87,7 +87,7 @@ apply_style()
 # ---------------------------------------------------------------------------
 
 def save_fig(fig, name: str, dpi: int = 300) -> None:
-    out = FIGURES_DIR / f"{name}.png"
+    out = FIGURES_DIR / f"{name}.pdf"
     fig.savefig(out, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
     print(f"  [saved] {name}.png")
@@ -374,11 +374,11 @@ if RUN_BASELINE_EVALUATION:
     eval_env.close()
 
     # Also evaluate the pre-trained PPO (if available) so it appears in the comparison
-    _quick_model_path = MODELS_DIR / "rlc_ppo_quick.zip"
+    _quick_model_path = MODELS_DIR / "rlc_ppo_quick_fullbudget_backup.zip"
     if _quick_model_path.exists():
         try:
             from stable_baselines3 import PPO as _PPO
-            _ppo_b = _PPO.load(str(_quick_model_path))
+            _ppo_b = _PPO.load(str(_quick_model_path), device='cpu')
             _ppo_b_env = make_env({
                 "num_buildings": NUM_BUILDINGS,
                 "demand_stress_threshold": DEMAND_STRESS_THRESHOLD,
@@ -895,7 +895,7 @@ if RUN_ERCOT_CALIBRATION:
     ax = axes[0, 1]
     # Clip display range to exclude extreme outliers for readability
     res_clip_lo = np.percentile(residuals, 1)
-    res_clip_hi = np.percentile(residuals, 99)
+    res_clip_hi = np.percentile(residuals, 97)
     res_display = residuals[(residuals >= res_clip_lo) & (residuals <= res_clip_hi)]
     ax.hist(res_display, bins=60, density=True, alpha=0.70,
             color=COLORS.get("primary", "steelblue"), edgecolor="none",
@@ -946,7 +946,7 @@ if RUN_ERCOT_CALIBRATION:
     ax.legend(fontsize=8); ax.grid(alpha=0.3)
 
     fig.tight_layout()
-    save_fig(fig, "rlc_ercot_calibration")
+    save_fig(fig, "rlc_ercot_calibration", dpi=600)
 
     print(f"  sigma_fit={sigma_fit:.4f} $/kWh  rho_fit={rho_fit:.3f}  "
           f"spike_freq={spike_freq_per_month:.2f} events/month")

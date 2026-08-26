@@ -22,7 +22,7 @@ dependencies:
   - scipy>=1.10.0
 
   # RL framework
-  - gymnasium>=0.29.0
+  - gymnasium>=0.28.1
 
   # PyTorch (CPU version - change for GPU support)
   # For CUDA: replace with pytorch-cuda=12.1 and add nvidia channel
@@ -30,7 +30,7 @@ dependencies:
   - cpuonly  # Remove this line if using GPU
 
   # RL training libraries
-  - stable-baselines3>=2.1.0
+  - stable-baselines3>=2.1.0,<2.4.0
   - sb3-contrib>=2.1.0
 
   # Visualization
