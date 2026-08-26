@@ -8,8 +8,9 @@
 
 name: dr-gym
 channels:
-  - conda-forge
   - pytorch
+  - nvidia
+  - conda-forge
   - defaults
 
 dependencies:
@@ -24,14 +25,22 @@ dependencies:
   # RL framework
   - gymnasium>=0.28.1
 
-  # PyTorch (CPU version - change for GPU support)
-  # For CUDA: replace with pytorch-cuda=12.1 and add nvidia channel
-  - pytorch>=2.0.0
-  - cpuonly  # Remove this line if using GPU
+  # PyTorch (GPU build). Pinned to CUDA 11.8 for compatibility with older NVIDIA
+  # drivers — conda-forge's pytorch builds beyond 2.5.1 only ship CUDA 12.9+
+  # variants, which fail with `torch.AcceleratorError: CUDA error: named symbol
+  # not found` on a driver capped below that (check with `nvidia-smi`; the
+  # "CUDA Version" it reports is the driver's max). The legacy `pytorch` channel
+  # stopped publishing new builds after 2.5.1, so this is pinned to that version.
+  # For CPU-only: replace the two lines below with `pytorch>=2.0.0` + `cpuonly`.
+  # To use a newer PyTorch with GPU support, first update the NVIDIA driver,
+  # then bump both lines together to a conda-forge cuda12x/cuda13x build.
+  - pytorch=2.5.1=py3.11_cuda11.8_cudnn9.1.0_0
+  - pytorch-cuda=11.8
 
-  # RL training libraries
+  # RL training libraries (sb3-contrib's version tracks stable-baselines3's
+  # release numbering 1:1 — keep these two bounds identical)
   - stable-baselines3>=2.1.0,<2.4.0
-  - sb3-contrib>=2.1.0
+  - sb3-contrib>=2.1.0,<2.4.0
 
   # Visualization
   - matplotlib>=3.7.0
@@ -56,5 +65,13 @@ dependencies:
   # pip-only packages (not available on conda-forge)
   - pip
   - pip:
-      - CityLearn>=2.1.0
       - gridstatus>=0.25.0
+      # CityLearn is deliberately NOT installed here. Its own dependency list
+      # includes an unpinned `torch`/`torchvision`, and a plain
+      # `pip install CityLearn` will silently reinstall a fresh (CUDA-mismatched)
+      # torch from PyPI *in-place*, overwriting the conda-pinned pytorch build
+      # above (this is what broke CUDA in this env once already). After this
+      # environment is created, install CityLearn separately with:
+      #   pip install --no-deps "CityLearn>=2.1.0"
+      #   pip install doe-xstock NREL-PySAM openstudio scikit-learn simplejson
+      # (the second line covers CityLearn's non-torch runtime dependencies)

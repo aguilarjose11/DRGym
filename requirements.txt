@@ -15,20 +15,25 @@ scipy>=1.10.0
 # -----------------------------------------------------------------------------
 # RL Framework (install via mamba from conda-forge)
 # -----------------------------------------------------------------------------
-gymnasium>=0.29.0
+gymnasium>=0.28.1
 
 # -----------------------------------------------------------------------------
 # Deep Learning Backend (install via mamba from conda-forge)
 # PyTorch is required by stable-baselines3
 # -----------------------------------------------------------------------------
 pytorch>=2.0.0
-# Note: For CUDA support, use: pytorch-cuda=11.8 or pytorch-cuda=12.1
+# Note (conda/mamba installs only): for GPU support add `pytorch-cuda=11.8` (or
+# a version matching your driver's max CUDA version, per `nvidia-smi`) — see
+# environment.yml for the pinned combination that works with this project's
+# reference dev machine.
 
 # -----------------------------------------------------------------------------
 # RL Training (install via mamba from conda-forge)
+# sb3-contrib's version tracks stable-baselines3's release numbering 1:1 —
+# keep these two bounds identical.
 # -----------------------------------------------------------------------------
-stable-baselines3>=2.1.0
-sb3-contrib>=2.1.0
+stable-baselines3>=2.1.0,<2.4.0
+sb3-contrib>=2.1.0,<2.4.0
 
 # -----------------------------------------------------------------------------
 # Visualization & Analysis (install via mamba from conda-forge)

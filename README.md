@@ -38,6 +38,15 @@ mamba activate dr-gym
 
 # Install the package in development mode
 pip install -e .
+
+# CityLearn is optional (BuildingSimulator falls back to a synthetic demand
+# profile without it). It's deliberately not installed by the steps above:
+# CityLearn's own dependency list includes an unpinned torch/torchvision, and
+# a plain `pip install CityLearn` will silently reinstall a fresh torch from
+# PyPI in-place, wiping out environment.yml's pinned pytorch build. Install it
+# like this instead:
+pip install --no-deps "CityLearn>=2.1.0"
+pip install doe-xstock NREL-PySAM openstudio scikit-learn simplejson
 ```
 
 ### Basic Usage

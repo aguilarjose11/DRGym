@@ -8,6 +8,8 @@ CLAUDE.md
 docs/Documentation/*
 figures/*
 notebooks/models/*
+notebooks/results/*
+logs/*
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
